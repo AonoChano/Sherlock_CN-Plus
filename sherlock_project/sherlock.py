@@ -33,7 +33,6 @@ from sherlock_project.__init__ import (
     __longname__,
     __shortname__,
     __version__,
-    forge_api_latest_release,
 )
 
 from sherlock_project.result import QueryStatus
@@ -150,6 +149,26 @@ def interpolate_string(input_object, username):
     elif isinstance(input_object, list):
         return [interpolate_string(i, username) for i in input_object]
     return input_object
+
+
+def resolve_url_from_response(url_rule, response_text):
+    """Build a profile URL from a probe response.
+
+    Some targets expose the profile identifier only in the response body, so
+    the public URL cannot be derived from the searched username alone.
+    """
+    try:
+        match = re.search(url_rule["regex"], response_text)
+    except (KeyError, re.error):
+        return None
+
+    if match is None:
+        return None
+
+    try:
+        return url_rule["url"].format(*match.groups())
+    except (KeyError, IndexError):
+        return None
 
 
 def check_for_parameter(username):
@@ -452,6 +471,14 @@ def sherlock(
                     else:
                         query_status = QueryStatus.AVAILABLE
 
+        if query_status is QueryStatus.CLAIMED and r is not None:
+            url_rule = net_info.get("urlFromResponse")
+            if url_rule:
+                resolved_url = resolve_url_from_response(url_rule, r.text)
+                if resolved_url is not None:
+                    url = resolved_url
+                    results_site["url_user"] = url
+
         if dump_response:
             print("+++++++++++++++++++++")
             print(f"TARGET NAME   : {social_network}")
@@ -667,7 +694,23 @@ def main():
         "-l",
         action="store_true",
         default=False,
-        help="Force the use of the local data.json file.",
+        help="Use the bundled site list (default in this fork).",
+    )
+
+    parser.add_argument(
+        "--cn",
+        action="store_true",
+        dest="cn_only",
+        default=False,
+        help="Only check targets in the bundled Chinese platform pack.",
+    )
+
+    parser.add_argument(
+        "--no-cn-pack",
+        action="store_true",
+        dest="no_cn_pack",
+        default=False,
+        help="Do not merge the bundled Chinese platform pack into the site list.",
     )
 
     parser.add_argument(
@@ -698,21 +741,6 @@ def main():
     # If the user presses CTRL-C, exit gracefully without throwing errors
     signal.signal(signal.SIGINT, handler)
 
-    # Check for newer version of Sherlock. If it exists, let the user know about it
-    try:
-        latest_release_raw = requests.get(forge_api_latest_release, timeout=10).text
-        latest_release_json = json_loads(latest_release_raw)
-        latest_remote_tag = latest_release_json["tag_name"]
-
-        if latest_remote_tag[1:] != __version__:
-            print(
-                f"Update available! {__version__} --> {latest_remote_tag[1:]}"
-                f"\n{latest_release_json['html_url']}"
-            )
-
-    except Exception as error:
-        print(f"A problem occurred while checking for an update: {error}")
-
     # Make prompts
     if args.proxy is not None:
         print("Using the proxy: " + args.proxy)
@@ -736,34 +764,29 @@ def main():
 
     # Create object with all information about sites we are aware of.
     try:
-        if args.local:
-            sites = SitesInformation(
-                os.path.join(os.path.dirname(__file__), "resources/data.json"),
-                honor_exclusions=False,
-            )
-        else:
-            json_file_location = args.json_file
-            if args.json_file:
-                # If --json parameter is a number, interpret it as a pull request number
-                if args.json_file.isnumeric():
-                    pull_number = args.json_file
-                    pull_url = f"https://api.github.com/repos/sherlock-project/sherlock/pulls/{pull_number}"
-                    pull_request_raw = requests.get(pull_url, timeout=10).text
-                    pull_request_json = json_loads(pull_request_raw)
+        json_file_location = None if args.local else args.json_file
 
-                    # Check if it's a valid pull request
-                    if "message" in pull_request_json:
-                        print(f"ERROR: Pull request #{pull_number} not found.")
-                        sys.exit(1)
+        if json_file_location and json_file_location.isnumeric():
+            # If --json parameter is a number, interpret it as a pull request number
+            pull_number = json_file_location
+            pull_url = f"https://api.github.com/repos/sherlock-project/sherlock/pulls/{pull_number}"
+            pull_request_raw = requests.get(pull_url, timeout=10).text
+            pull_request_json = json_loads(pull_request_raw)
 
-                    head_commit_sha = pull_request_json["head"]["sha"]
-                    json_file_location = f"https://raw.githubusercontent.com/sherlock-project/sherlock/{head_commit_sha}/sherlock_project/resources/data.json"
+            # Check if it's a valid pull request
+            if "message" in pull_request_json:
+                print(f"ERROR: Pull request #{pull_number} not found.")
+                sys.exit(1)
 
-            sites = SitesInformation(
-                data_file_path=json_file_location,
-                honor_exclusions=not args.ignore_exclusions,
-                do_not_exclude=args.site_list,
-            )
+            head_commit_sha = pull_request_json["head"]["sha"]
+            json_file_location = f"https://raw.githubusercontent.com/sherlock-project/sherlock/{head_commit_sha}/sherlock_project/resources/data.json"
+
+        sites = SitesInformation(
+            data_file_path=json_file_location,
+            honor_exclusions=bool(json_file_location) and not args.ignore_exclusions,
+            do_not_exclude=args.site_list,
+            load_cn_pack=not args.no_cn_pack,
+        )
     except Exception as error:
         print(f"ERROR:  {error}")
         sys.exit(1)
@@ -775,6 +798,20 @@ def main():
     # Eventually, the rest of the code will be updated to use the new object
     # directly, but this will glue the two pieces together.
     site_data_all = {site.name: site.information for site in sites}
+    if args.cn_only:
+        site_data_all = {
+            name: info
+            for name, info in site_data_all.items()
+            if "cn" in (
+                info.get("tags", [])
+                if isinstance(info.get("tags", []), list)
+                else [info.get("tags")]
+            )
+        }
+        if not site_data_all:
+            print("Error: No targets tagged 'cn' were loaded.")
+            sys.exit(1)
+
     if args.site_list == []:
         # Not desired to look at a sub-set of sites
         site_data = site_data_all

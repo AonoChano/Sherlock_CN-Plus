@@ -62,7 +62,17 @@
           ]
         },
         "errorUrl": { "type": "string" },
-        "response_url": { "type": "string" }
+        "response_url": { "type": "string" },
+        "urlFromResponse": {
+          "type": "object",
+          "description": "Build the user-facing profile URL from the probe response, for targets whose public URL cannot be derived from the identifier alone.",
+          "required": ["regex", "url"],
+          "properties": {
+            "regex": { "type": "string" },
+            "url": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
       },
       "dependencies": {
         "errorMsg": {
@@ -144,6 +154,6 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "tag": { "type": "string", "enum": ["adult", "gaming"] }
+    "tag": { "type": "string", "enum": ["adult", "gaming", "cn"] }
   }
 }

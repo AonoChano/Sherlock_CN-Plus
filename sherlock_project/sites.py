@@ -4,12 +4,17 @@ This module supports storing information about websites.
 This is the raw data that will be used to search for usernames.
 """
 import json
+import os
 import requests
 import secrets
 
 
 MANIFEST_URL = "https://data.sherlockproject.xyz"
 EXCLUSIONS_URL = "https://raw.githubusercontent.com/sherlock-project/sherlock/refs/heads/exclusions/false_positive_exclusions.txt"
+
+RESOURCES_DIR = os.path.join(os.path.dirname(__file__), "resources")
+LOCAL_MANIFEST_PATH = os.path.join(RESOURCES_DIR, "data.json")
+CN_PACK_PATH = os.path.join(RESOURCES_DIR, "data.cn.json")
 
 class SiteInformation:
     def __init__(self, name, url_home, url_username_format, username_claimed,
@@ -80,6 +85,7 @@ class SitesInformation:
             data_file_path: str|None = None,
             honor_exclusions: bool = True,
             do_not_exclude: list[str] = [],
+            load_cn_pack: bool = True,
         ):
         """Create Sites Information Object.
 
@@ -107,18 +113,22 @@ class SitesInformation:
                                   format, or if there was any problem loading
                                   the file.
 
-                                  If this option is not specified, then a
-                                  default site list will be used.
+                                  If this option is not specified, then the
+                                  bundled site list is used. This fork does
+                                  not pull the upstream live manifest by
+                                  default, so that additions in data.cn.json
+                                  are never silently dropped.
+
+        load_cn_pack          -- Boolean indicating whether the bundled Chinese
+                                  target pack (resources/data.cn.json) should
+                                  be merged into the site list.
 
         Return Value:
         Nothing.
         """
 
         if not data_file_path:
-            # The default data file is the live data.json which is in the GitHub repo. The reason why we are using
-            # this instead of the local one is so that the user has the most up-to-date data. This prevents
-            # users from creating issue about false positives which has already been fixed or having outdated data
-            data_file_path = MANIFEST_URL
+            data_file_path = LOCAL_MANIFEST_PATH
 
         if data_file_path.lower().startswith("http"):
             # Reference is to a URL.
@@ -179,6 +189,22 @@ class SitesInformation:
                 # If there was any problem loading the exclusions, just continue without them
                 print("Warning: Could not load exclusions, continuing without them.")
                 honor_exclusions = False
+
+        if load_cn_pack:
+            try:
+                with open(CN_PACK_PATH, "r", encoding="utf-8") as file:
+                    cn_data = json.load(file)
+            except FileNotFoundError:
+                cn_data = {}
+            except Exception as error:
+                raise ValueError(
+                    f"Problem parsing json contents at '{CN_PACK_PATH}':  {error}."
+                )
+
+            cn_data.pop('$schema', None)
+            # Chinese targets are maintained in this fork, so they win over
+            # same-named entries coming from an external manifest.
+            site_data.update(cn_data)
 
         self.sites = {}
 

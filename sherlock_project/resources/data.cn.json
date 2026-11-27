@@ -1,0 +1,98 @@
+{
+  "$schema": "data.schema.json",
+  "豆瓣": {
+    "url": "https://www.douban.com/people/{}/",
+    "urlMain": "https://www.douban.com/",
+    "errorType": "status_code",
+    "errorCode": 404,
+    "regexCheck": "^[A-Za-z0-9_.-]{2,32}$",
+    "username_claimed": "ahbei",
+    "tags": ["cn"]
+  },
+  "知乎": {
+    "__comment__": "The v4 members API responds 200 for existing url_token values and 500 for missing ones; the HTML profile page is behind a 403 wall for non-browser clients.",
+    "url": "https://www.zhihu.com/people/{}",
+    "urlProbe": "https://www.zhihu.com/api/v4/members/{}",
+    "urlMain": "https://www.zhihu.com/",
+    "errorType": "status_code",
+    "errorCode": [404, 500],
+    "request_method": "GET",
+    "regexCheck": "^[A-Za-z0-9_-]{2,64}$",
+    "username_claimed": "zhouyuan",
+    "tags": ["cn"]
+  },
+  "博客园": {
+    "url": "https://www.cnblogs.com/{}/",
+    "urlMain": "https://www.cnblogs.com/",
+    "errorType": "status_code",
+    "errorCode": 404,
+    "regexCheck": "^[A-Za-z0-9_-]{2,64}$",
+    "username_claimed": "dudu",
+    "tags": ["cn"]
+  },
+  "哔哩哔哩": {
+    "__comment__": "Identifier is the numeric UID; the card API answers with code -404 when the UID does not exist.",
+    "url": "https://space.bilibili.com/{}",
+    "urlProbe": "https://api.bilibili.com/x/web-interface/card?mid={}",
+    "urlMain": "https://www.bilibili.com/",
+    "errorType": "message",
+    "errorMsg": ["\"code\":-404", "\"code\":-400"],
+    "regexCheck": "^\\d{1,20}$",
+    "username_claimed": "2",
+    "tags": ["cn"]
+  },
+  "AcFun": {
+    "url": "https://www.acfun.cn/u/{}",
+    "urlMain": "https://www.acfun.cn/",
+    "errorType": "status_code",
+    "errorCode": 404,
+    "regexCheck": "^\\d{1,12}$",
+    "username_claimed": "1",
+    "tags": ["cn"]
+  },
+  "洛谷": {
+    "url": "https://www.luogu.com.cn/user/{}",
+    "urlMain": "https://www.luogu.com.cn/",
+    "errorType": "status_code",
+    "errorCode": 404,
+    "regexCheck": "^\\d{1,12}$",
+    "username_claimed": "1",
+    "tags": ["cn"]
+  },
+  "NGA": {
+    "__comment__": "The profile page itself always returns 200, but the JSON variant answers with an error array when the username is unknown.",
+    "url": "https://bbs.nga.cn/nuke.php?func=ucp&username={}",
+    "urlProbe": "https://bbs.nga.cn/nuke.php?func=ucp&username={}&__output=11",
+    "urlMain": "https://bbs.nga.cn/",
+    "errorType": "message",
+    "errorMsg": "\"error\":[",
+    "regexCheck": "^[A-Za-z0-9_\\u4e00-\\u9fa5]{2,20}$",
+    "username_claimed": "nga",
+    "tags": ["cn"]
+  },
+  "网易云音乐": {
+    "url": "https://music.163.com/#/user/home?id={}",
+    "urlProbe": "https://music.163.com/api/v1/user/detail/{}",
+    "urlMain": "https://music.163.com/",
+    "errorType": "message",
+    "errorMsg": "\"code\":404",
+    "regexCheck": "^\\d{1,15}$",
+    "username_claimed": "1",
+    "tags": ["cn"]
+  },
+  "抖音": {
+    "__comment__": "Uses the public 抖音号 (unique_id) endpoint; the profile URL is built from the sec_uid returned by that response.",
+    "url": "https://www.douyin.com/search/{}",
+    "urlProbe": "https://www.iesdouyin.com/web/api/v2/user/info/?unique_id={}",
+    "urlMain": "https://www.douyin.com/",
+    "errorType": "message",
+    "errorMsg": "\"status_code\":5",
+    "regexCheck": "^[A-Za-z0-9_.]{2,24}$",
+    "username_claimed": "douyin",
+    "urlFromResponse": {
+      "regex": "\"sec_uid\":\"([^\"]+)\"",
+      "url": "https://www.douyin.com/user/{}"
+    },
+    "tags": ["cn"]
+  }
+}

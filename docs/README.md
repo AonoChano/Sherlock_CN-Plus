@@ -19,6 +19,37 @@
 </p>
 
 
+## 国内平台分支（CN Plus）
+
+这是从上游 Sherlock 分出的个人分支，在不改动上游站点表的前提下额外加载 `sherlock_project/resources/data.cn.json`，用于检查国内平台的用户名。默认使用仓库内置站点表，不再拉取上游在线清单，因此国内条目不会被覆盖。
+
+目前支持：
+
+| 平台 | 查询标识 | 说明 |
+| - | - | - |
+| 抖音 | 抖音号（unique_id） | 通过公开用户信息接口判定，输出链接由返回的 `sec_uid` 生成 |
+| 知乎 | 主页 slug | 走 `api/v4/members`，不依赖网页端 Cookie |
+| 豆瓣 | 豆瓣 ID | 主页 404 判定 |
+| 哔哩哔哩 | 数字 UID | 走 `x/web-interface/card` 接口 |
+| 网易云音乐 | 数字 UID | 走 `api/v1/user/detail` 接口 |
+| NGA | 论坛用户名 | 使用 `__output=11` 的 JSON 返回判定 |
+| AcFun | 数字 UID | 空间页 404 判定 |
+| 洛谷 | 数字 UID | 用户页 404 判定 |
+| 博客园 | 博客用户名 | 博客主页 404 判定 |
+
+```console
+# 只跑国内平台
+sherlock --cn 用户名
+
+# 指定单个平台（站名支持中文）
+sherlock --cn --site 抖音 抖音号
+
+# 国内平台 + 上游站点一起跑
+sherlock 用户名
+```
+
+小红书、快手、微博、贴吧没有放进清单：小红书网页端是纯前端渲染并配合 `x-s` 签名，快手和微博有访客验证，贴吧会触发百度安全验证。匿名 HTTP 请求无法区分「账号存在」和「页面壳」，贸然加入只会产生误报。详细原因和复验方法见 [`CN-TARGETS.md`](CN-TARGETS.md)。
+
 ## Installation
 
 <div align="center">
@@ -62,7 +93,8 @@ Accounts found will be stored in an individual text file with the corresponding 
 ```console
 $ sherlock --help
 usage: sherlock [-h] [--version] [--verbose] [--folderoutput FOLDEROUTPUT] [--output OUTPUT] [--csv] [--xlsx] [--site SITE_NAME] [--proxy PROXY_URL] [--dump-response]
-                [--json JSON_FILE] [--timeout TIMEOUT] [--print-all] [--print-found] [--no-color] [--browse] [--local] [--nsfw] [--txt] [--ignore-exclusions]
+                [--json JSON_FILE] [--timeout TIMEOUT] [--print-all] [--print-found] [--no-color] [--browse] [--local] [--cn] [--no-cn-pack] [--nsfw] [--txt]
+                [--ignore-exclusions]
                 USERNAMES [USERNAMES ...]
 
 Sherlock: Find Usernames Across Social Networks (Version 0.16.0)
@@ -92,7 +124,9 @@ options:
   --print-found         Output sites where the username was found (also if exported as file).
   --no-color            Don't color terminal output
   --browse, -b          Browse to all results on default browser.
-  --local, -l           Force the use of the local data.json file.
+  --local, -l           Use the bundled site list (default in this fork).
+  --cn                  Only check targets in the bundled Chinese platform pack.
+  --no-cn-pack          Do not merge the bundled Chinese platform pack into the site list.
   --nsfw                Include checking of NSFW sites from default list.
   --txt                 Enable creation of a txt file
   --ignore-exclusions   Ignore upstream exclusions (may return more false positives)
