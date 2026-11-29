@@ -377,7 +377,7 @@ def test_correlation_name_only_is_low_confidence(monkeypatch):
         {"site": "GitLab", "status": "found", "url": "https://gitlab.com/aa", "ident": "aa"},
         {"site": "Solo", "status": "found", "url": "https://solo.example/u/zz", "ident": "zz"},
     ]
-    blank = {"display": "", "title": "", "avatar_md5": "", "hrefs": [], "text": ""}
+    blank = {"display": "", "title": "", "avatar_md5": "", "avatar_url": "", "hrefs": [], "text": "", "profile": {}}
     _fake_fetch_pages(monkeypatch, {
         "github.com/aa": {**blank, "display": "Ada"},
         "gitlab.com/aa": {**blank, "display": "Ada"},
@@ -388,6 +388,39 @@ def test_correlation_name_only_is_low_confidence(monkeypatch):
     assert len(correlation["entities"]) == 1
     assert correlation["entities"][0]["confidence"] < 0.5
     assert correlation["singles"] == 1
+
+
+def test_correlation_analysis_fields(monkeypatch):
+    from sherlock_project.webui.correlate import _person_from_jsonld, build_correlation
+
+    person = _person_from_jsonld([
+        '{"@context":"https://schema.org","@type":"Person","name":"渡邊曉",'
+        '"homeLocation":"Taiwan","sameAs":["https://discord.gg/abc"]}'
+    ])
+    assert person["display"] == "渡邊曉"
+    assert person["location"] == "Taiwan"
+    assert person["same_as"] == ["https://discord.gg/abc"]
+
+    results = [
+        {"site": "Gravatar", "status": "found", "url": "https://gravatar.com/abc", "ident": "f@example.com",
+         "evidence": {"via": "gravatar", "name": "WatanabeSatoru", "location": "Taiwan", "company": "NTHU",
+                      "about": "hi", "joined": "2021-04-03", "avatar": "https://gravatar.com/a.png",
+                      "accounts": [{"url": "https://github.com/wt", "domain": "github.com", "username": "wt"}]}},
+        {"site": "GitHub", "status": "found", "url": "https://github.com/wt", "ident": "wt"},
+    ]
+    page = {"display": "", "title": "", "avatar_md5": "", "avatar_url": "",
+            "hrefs": ["https://example.org/hypixel"], "text": "", "profile": {}}
+    _fake_fetch_pages(monkeypatch, {
+        "gravatar.com/abc": dict(page),
+        "github.com/wt": dict(page),
+    })
+    corr = build_correlation(results)
+    a = corr["analysis"]
+    assert "WatanabeSatoru" in a["aliases"]
+    assert a["locations"][0]["place"] == "Taiwan"
+    assert any(link["host"] == "example.org" for link in a["external_links"])
+    assert a["timeline"][0]["site"] == "Gravatar"
+    assert any(m["handle"] == "wt" for m in a["handles"])
 
 
 def test_settings_credentials_roundtrip(tmp_path, monkeypatch):

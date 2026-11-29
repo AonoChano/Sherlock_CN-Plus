@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +42,40 @@ def _account_name(url: str) -> str:
     return path.rsplit("/", 1)[-1] if path else ""
 
 
+_BOILERPLATE_PATH = re.compile(r"/(tos|privacy|terms|legal|about|jobs|press|security|help|docs?|learn|support)(/|$)")
+_ASSET_HOST = ("assets.", "avatars.", "img.", "static.", "cdn.", "images.")
+_ASSET_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".css", ".js", ".woff")
+
+
+def _registrable_label(host: str) -> str:
+    """粗略主域首标签：github.com / github.blog / api.github.com → github。"""
+    labels = host.removeprefix("www.").split(".")
+    return labels[0] if len(labels) >= 2 else ""
+
+
+def _is_boilerplate_link(link: str, known_hosts: set[str]) -> bool:
+    """页脚/文档类样板链接：已知站点主域的子域，或 TOS/隐私/文档路径。"""
+    host = urlparse(link).netloc.lower().removeprefix("www.")
+    for known in known_hosts:
+        if host == known or host.endswith("." + known):
+            return True
+    return bool(_BOILERPLATE_PATH.match(urlparse(link).path.lower()))
+
+
+def _is_footer_noise(link: str, known_hosts: set[str]) -> bool:
+    """原始 href 里的非线索链接：平台家族域名 / 资产 CDN / 备案 / 根路径页脚。"""
+    parsed = urlparse(link)
+    host = parsed.netloc.lower().removeprefix("www.")
+    if "beian" in host or host.startswith(_ASSET_HOST) or parsed.path.lower().endswith(_ASSET_EXT):
+        return True
+    if parsed.path in ("", "/"):
+        return True
+    label = _registrable_label(host)
+    return bool(label) and any(_registrable_label(known) == label for known in known_hosts)
+
+
 class _PageParser(HTMLParser):
-    """抓标题/显示名/头像地址/链接/正文，供证据比对。"""
+    """抓标题/显示名/头像地址/链接/正文/JSON-LD，供证据比对与档案提取。"""
 
     def __init__(self):
         super().__init__()
@@ -53,11 +86,15 @@ class _PageParser(HTMLParser):
         self.image: str | None = None
         self.hrefs: list[str] = []
         self.text: list[str] = []
+        self.jsonld: list[str] = []
+        self._in_jsonld = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "title":
             self.in_title = True
+        elif tag == "script" and "ld+json" in (attrs.get("type") or "").lower():
+            self._in_jsonld = True
         elif tag == "meta":
             key = (attrs.get("property") or attrs.get("name") or "").lower()
             content = attrs.get("content") or ""
@@ -78,12 +115,68 @@ class _PageParser(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        elif tag == "script":
+            self._in_jsonld = False
 
     def handle_data(self, data):
-        if self.in_title and not self.title:
+        if self._in_jsonld:
+            self.jsonld.append(data)
+        elif self.in_title and not self.title:
             self.title = data.strip()
         else:
             self.text.append(data)
+
+
+def _loc_str(value) -> str:
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("address") or ""
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("address") or ""
+    return str(value).strip()
+
+
+def _person_from_jsonld(chunks: list[str]) -> dict | None:
+    """schema.org Person 节点 → 档案字段（display/location/company/same_as/...）。"""
+    for chunk in chunks:
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            obj = json.loads(chunk)
+        except ValueError:
+            continue
+        stack = obj if isinstance(obj, list) else [obj]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(node)
+                continue
+            if not isinstance(node, dict):
+                continue
+            if node.get("@graph"):
+                stack.extend(node["@graph"])
+                continue
+            types = node.get("@type") or []
+            types = [types] if isinstance(types, str) else types
+            if not any("Person" in str(t) for t in types):
+                continue
+            same_as = node.get("sameAs") or []
+            if isinstance(same_as, str):
+                same_as = [same_as]
+            ident = node.get("identifier")
+            if isinstance(ident, dict):
+                ident = ident.get("value") or ident.get("name") or ""
+            return {
+                "display": str(node.get("name") or "").strip(),
+                "location": _loc_str(node.get("homeLocation") or node.get("address")),
+                "company": _loc_str(node.get("worksFor") or node.get("affiliation")),
+                "same_as": [u for u in same_as if isinstance(u, str)],
+                "user_id": str(ident).strip() if ident else "",
+                "joined": str(node.get("dateCreated") or node.get("startDate") or "")[:10],
+            }
+    return None
 
 
 def _fetch(member: dict) -> dict | None:
@@ -104,10 +197,11 @@ def _fetch(member: dict) -> dict | None:
         return None
 
     avatar_md5 = ""
+    avatar_url = ""
     if parser.image:
-        image_url = urljoin(url, parser.image)
+        avatar_url = urljoin(url, parser.image)
         try:
-            img = requests.get(image_url, headers=UA, timeout=FETCH_TIMEOUT)
+            img = requests.get(avatar_url, headers=UA, timeout=FETCH_TIMEOUT)
             if img.status_code == 200 and len(img.content) <= 5 * 1024 * 1024:
                 avatar_md5 = hashlib.md5(img.content).hexdigest()
         except (requests.exceptions.RequestException, OSError):
@@ -116,8 +210,10 @@ def _fetch(member: dict) -> dict | None:
         "display": (parser.display or parser.author or "").strip(),
         "title": parser.title,
         "avatar_md5": avatar_md5,
+        "avatar_url": avatar_url,
         "hrefs": [urljoin(url, href) for href in parser.hrefs],
         "text": " ".join(parser.text)[:20_000],
+        "profile": _person_from_jsonld(parser.jsonld) or {},
     }
 
 
@@ -298,7 +394,96 @@ def build_correlation(results: list[dict]) -> dict:
         })
 
     entities.sort(key=lambda e: e["confidence"], reverse=True)
-    return {"mode": "email" if email_mode else "username", "entities": entities, "singles": singles, "fetched": sum(1 for p in pages if p)}
+
+    # ── 档案分析：邮箱源 API 字段优先，页面 JSON-LD / og 兜底 ──
+    profiles = list(pages) + [None] * max(0, len(members) - len(pages))
+    for result in results:
+        evidence = result.get("evidence") or {}
+        api_profile = {}
+        if evidence.get("via") == "gravatar":
+            api_profile = {
+                "display": evidence.get("name") or "", "location": evidence.get("location") or "",
+                "company": evidence.get("company") or "", "bio": evidence.get("about") or "",
+                "avatar_url": evidence.get("avatar") or "", "joined": evidence.get("joined") or "",
+            }
+        elif evidence.get("via") == "github":
+            p = evidence.get("profile") or {}
+            api_profile = {
+                "display": p.get("name") or "", "location": p.get("location") or "",
+                "company": p.get("company") or "", "bio": p.get("bio") or "",
+                "avatar_url": p.get("avatar") or "", "joined": p.get("joined") or "",
+                "user_id": evidence.get("login") or "",
+            }
+        if api_profile:
+            anchor = _find_member(members, result.get("url") or "")
+            if 0 <= anchor < len(profiles):
+                page = dict(profiles[anchor] or {})
+                page["profile"] = {**(page.get("profile") or {}), **{k: v for k, v in api_profile.items() if v}}
+                profiles[anchor] = page
+
+    def _prof(i: int) -> dict:
+        page = profiles[i] if i < len(profiles) else None
+        page = page or {}
+        prof = dict(page.get("profile") or {})
+        if page.get("display") and not prof.get("display"):
+            prof["display"] = page["display"]
+        if page.get("avatar_url") and not prof.get("avatar_url"):
+            prof["avatar_url"] = page["avatar_url"]
+        return prof
+
+    analysis = {
+        "aliases": [], "avatars": [], "handles": [],
+        "locations": [], "external_links": [], "timeline": [],
+    }
+    seen_avatar: set[str] = set()
+    seen_links: set[str] = set()
+    known_hosts: set[str] = set()
+    for i, member in enumerate(members):
+        prof = _prof(i)
+        known_hosts.add(urlparse(member["url"]).netloc.lower().removeprefix("www."))
+        if prof.get("avatar_url") and prof["avatar_url"] not in seen_avatar and "default" not in prof["avatar_url"].lower():
+            seen_avatar.add(prof["avatar_url"])
+            analysis["avatars"].append({"site": member["site"], "url": prof["avatar_url"]})
+        analysis["handles"].append({"site": member["site"], "handle": _account_name(member["url"]) or member["ident"]})
+        if prof.get("location"):
+            analysis["locations"].append(prof["location"])
+        if prof.get("joined"):
+            analysis["timeline"].append({"site": member["site"], "date": prof["joined"], "url": member["url"]})
+        page = profiles[i] if i < len(profiles) else None
+        external = []
+        # sameAs 是页面自己声明的互链，直接算线索；原始 href 只留深度页且非样板
+        for link in prof.get("same_as") or []:
+            external.append((link, False))
+        for link in ((page.get("hrefs") or []) if page else []):
+            external.append((link, True))
+        for link, strict in external:
+            link_host = urlparse(link).netloc.lower()
+            if not link_host or link_host in known_hosts:
+                continue
+            if strict and _is_footer_noise(link, known_hosts):
+                continue
+            if _is_boilerplate_link(link, known_hosts):
+                continue
+            key = _norm_url(link)
+            if key and key not in seen_links:
+                seen_links.add(key)
+                analysis["external_links"].append({"host": link_host, "url": link})
+
+    alias_set = {_prof(i)["display"] for i in range(len(members)) if len(_prof(i).get("display") or "") >= 2}
+    analysis["aliases"] = sorted(alias_set)[:12]
+    analysis["locations"] = [{"place": p, "count": c} for p, c in Counter(analysis["locations"]).most_common(4)]
+    analysis["timeline"].sort(key=lambda item: item["date"])
+    analysis["handles"] = analysis["handles"][:24]
+    analysis["avatars"] = analysis["avatars"][:16]
+    analysis["external_links"] = analysis["external_links"][:12]
+
+    return {
+        "mode": "email" if email_mode else "username",
+        "entities": entities,
+        "singles": singles,
+        "fetched": sum(1 for p in pages if p),
+        "analysis": analysis,
+    }
 
 
 def _clean_name(name: str) -> str:

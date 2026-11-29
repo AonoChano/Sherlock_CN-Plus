@@ -6,6 +6,7 @@ FastAPI layer can expose as JSON and Server-Sent Events.
 from __future__ import annotations
 
 import threading
+import traceback
 import time
 import uuid
 from typing import Optional
@@ -320,6 +321,7 @@ class SearchManager:
                 try:
                     record.correlation = build_correlation(record.results)
                 except Exception:
+                    traceback.print_exc()
                     record.correlation = None
         except Exception as error:
             record.finish("failed", error=str(error))

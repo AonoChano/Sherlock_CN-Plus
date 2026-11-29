@@ -53,12 +53,14 @@ ul{padding:0;list-style:none}
 .decor{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
 .grain{position:absolute;inset:0;background-image:var(--grain);opacity:.2}
 [data-theme=dark] .grain{opacity:.1}
-.whorl{position:absolute;right:-16vh;top:50%;width:min(118vh,1180px);aspect-ratio:1;transform:translateY(-48%);transition:transform 1.1s var(--ease);will-change:transform;-webkit-mask-image:radial-gradient(closest-side,#000 35%,transparent 96%);mask-image:radial-gradient(closest-side,#000 35%,transparent 96%)}
+.whorl,.pingbox{position:absolute;right:-16vh;top:50%;width:min(118vh,1180px);aspect-ratio:1;transform:translateY(-48%);transition:transform 1.1s var(--ease)}
+.whorl{-webkit-mask-image:radial-gradient(closest-side,#000 35%,transparent 96%);mask-image:radial-gradient(closest-side,#000 35%,transparent 96%)}
 .whorl svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--ink);stroke-width:1.15;opacity:.13;transition:opacity .8s}
 .whorl path{vector-effect:non-scaling-stroke}
-body[data-view=case] .whorl{transform:translate(30%,-18%)}
+body[data-view=case] .whorl,body[data-view=case] .pingbox{transform:translate(30%,-18%)}
 body[data-view=case] .whorl svg{opacity:.085}
 /* 搜索期间不再让指纹层持续旋转：无限旋转的大遮罩层会放大合成器瓦片毛刺（表现为局部闪烁），ping 波纹已足够表达进行中 */
+/* ping 必须待在遮罩组外面：mask 会把子树锁成整组纹理，ping 每帧缩放都会重栅格化整个指纹纹理（左下角灰色陈旧瓦片的元凶） */
 body[data-run] .whorl svg{animation:none}
 .ping{position:absolute;left:50%;top:50%;width:26%;aspect-ratio:1;margin:-13% 0 0 -13%;border:1px solid var(--accent);border-radius:50%;opacity:0}
 body[data-run] .ping{animation:ping 3.2s cubic-bezier(.2,.6,.3,1) infinite}
@@ -262,6 +264,13 @@ body[data-view=case] .case{display:grid;grid-template-columns:minmax(230px,292px
 .corr-m:hover{border-color:var(--ink);color:var(--ink)}
 .corr-m.more{border-style:dashed;color:var(--ink3)}
 .corr-s{margin:10px 0 0;font-size:12.5px;color:var(--ink3)}
+.an-r{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line2);font-size:13px}
+.an-r:last-of-type{border-bottom:0}
+.an-k{flex:none;min-width:88px;font-size:12px;color:var(--ink3)}
+.an-v{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.an-chip{padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--ink2);text-decoration:none}
+.an-chip:hover{border-color:var(--ink);color:var(--ink)}
+.an-ava{width:44px;height:44px;border-radius:4px;object-fit:cover;background:var(--fill)}
 .rid{margin-left:8px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;font:400 11px var(--mono);color:var(--ink3);white-space:nowrap}
 .exp button:hover{color:var(--accent);border-color:var(--accent)}
 
@@ -460,7 +469,8 @@ kbd{padding:0 5px;border:1px solid var(--line);border-radius:2px;font:inherit}
 </svg>
 
 <div class="decor" aria-hidden="true">
-  <div class="whorl"><svg id="whorl" viewBox="-500 -500 1000 1000"></svg><i class="ping"></i><i class="ping b"></i></div>
+    <div class="whorl"><svg id="whorl" viewBox="-500 -500 1000 1000"></svg></div>
+    <div class="pingbox" aria-hidden="true"><i class="ping"></i><i class="ping b"></i></div>
   <div class="grain"></div>
 </div>
 <div class="topline" id="topline"><i></i></div>
@@ -553,6 +563,10 @@ kbd{padding:0 5px;border:1px solid var(--line);border-radius:2px;font:inherit}
       <section class="corr" id="corr" hidden>
         <h2 data-i18n="corr.title"></h2>
         <div id="corrList"></div>
+      </section>
+      <section class="corr" id="analysis" hidden>
+        <h2 data-i18n="an.title"></h2>
+        <div id="analysisBody"></div>
       </section>
       <div class="empty" id="empty" hidden>
         <svg class="art" id="art" viewBox="0 0 220 130" aria-hidden="true">
@@ -701,7 +715,7 @@ function h(tag, props, ...kids) {
     else if (k === 'dataset') Object.assign(e.dataset, v);
     else e.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c);
   return e;
 }
 function icon(id, cls) {
@@ -760,6 +774,7 @@ const LOCALES = {
     'ref.tip': '这个站点要登录后才查得准，结果仅供参考',
     'corr.title': '关联', 'corr.singles': '未关联 {n} 个',
     'ev.email': '邮箱实证', 'ev.avatar': '同头像', 'ev.bio': '简介互链', 'ev.name': '同名', 'ev.user': '同用户名',
+    'an.title': '分析', 'an.aliases': '别名', 'an.avatars': '头像', 'an.handles': '句柄', 'an.locations': '位置', 'an.links': '外部线索', 'an.timeline': '时间线',
     'empty.wait.t': '还没查到，再等等', 'empty.wait.p': '结果是一个个回来的，查到了会立刻出现在这里。',
     'empty.none.t': '一个都没查到', 'empty.none.p': '这个名字在这些站点上没人用。也可能是写法略有不同，换个拼写再试试。',
     'empty.stopped.t': '停下来了，还没查到', 'empty.stopped.p': '查询被中途停止，剩下的站点没有查。',
@@ -820,6 +835,7 @@ const LOCALES = {
     'ref.tip': 'This site needs a login to answer reliably — treat this as a hint',
     'corr.title': 'Related', 'corr.singles': '{n} unlinked',
     'ev.email': 'Email proof', 'ev.avatar': 'Matching avatar', 'ev.bio': 'Linked bio', 'ev.name': 'Matching name', 'ev.user': 'Matching username',
+    'an.title': 'Analysis', 'an.aliases': 'Aliases', 'an.avatars': 'Avatars', 'an.handles': 'Handles', 'an.locations': 'Locations', 'an.links': 'External leads', 'an.timeline': 'Timeline',
     'empty.wait.t': 'Nothing yet — hang on', 'empty.wait.p': 'Answers come back one by one. Matches will appear here right away.',
     'empty.none.t': 'No matches anywhere', 'empty.none.p': 'Nobody uses this name on these sites. It might be spelled a little differently — try a variation.',
     'empty.stopped.t': 'Stopped before anything turned up', 'empty.stopped.p': 'The search was stopped midway; the remaining sites weren’t checked.',
@@ -1308,6 +1324,7 @@ function attach(search, instant) {
   S.results = []; S.bySite = new Map(); S.seq = 0; S.corr = null;
   S.counts = { found: 0, blocked: 0, error: 0, uncertain: 0, invalid: 0, not_found: 0 };
   $('#corr').hidden = true; $('#corrList').textContent = '';
+  $('#analysis').hidden = true; $('#analysisBody').textContent = '';
   const live = search.state === 'running';
   const s = S.search = {
     id: search.id, username: String(search.username || ''),
@@ -1624,6 +1641,32 @@ function renderCorr(corr) {
     ));
   }
   if (corr && corr.singles > 0) holder.append(h('p', { class: 'corr-s', text: t('corr.singles', { n: corr.singles }) }));
+  renderAnalysis(corr);
+}
+function analysisRow(label, ...content) {
+  return h('div', { class: 'an-r' }, h('span', { class: 'an-k', text: label }), h('span', { class: 'an-v' }, content));
+}
+function analysisChip(text, url) {
+  if (url) return h('a', { class: 'an-chip', href: url, target: '_blank', rel: 'noopener noreferrer', text });
+  return h('span', { class: 'an-chip', text });
+}
+function renderAnalysis(corr) {
+  const box = $('#analysis'), holder = $('#analysisBody');
+  holder.textContent = '';
+  const a = (corr && corr.analysis) || {};
+  const rows = [];
+  if (a.aliases && a.aliases.length) rows.push(analysisRow(t('an.aliases'), a.aliases.map(s => analysisChip(s))));
+  if (a.avatars && a.avatars.length) rows.push(analysisRow(t('an.avatars'), a.avatars.map(m =>
+    h('img', { class: 'an-ava', src: m.url, alt: m.site, loading: 'lazy', referrerpolicy: 'no-referrer', title: m.site }))));
+  if (a.handles && a.handles.length) rows.push(analysisRow(t('an.handles'), a.handles.map(m => analysisChip(m.handle))));
+  if (a.locations && a.locations.length) rows.push(analysisRow(t('an.locations'), a.locations.map(l =>
+    analysisChip(l.count > 1 ? l.place + ' ×' + l.count : l.place))));
+  if (a.external_links && a.external_links.length) rows.push(analysisRow(t('an.links'), a.external_links.map(l => analysisChip(l.host, l.url))));
+  if (a.timeline && a.timeline.length) rows.push(analysisRow(t('an.timeline'), a.timeline.map(m =>
+    analysisChip(m.site + ' ' + (m.date || '').slice(0, 4), m.url))));
+  if (!rows.length) { box.hidden = true; return; }
+  for (const row of rows) holder.append(row);
+  box.hidden = false;
 }
 
 /* ───────── 导出：全部在浏览器里生成 ───────── */

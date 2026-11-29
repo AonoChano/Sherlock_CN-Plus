@@ -93,6 +93,11 @@ def probe_gravatar(email: str, timeout: int = _EMAIL_HUB_TIMEOUT) -> dict:
             if profile.status_code == 200:
                 entry = (profile.json().get("entry") or [{}])[0]
                 evidence["name"] = entry.get("displayName") or ""
+                evidence["about"] = (entry.get("about") or "").strip()
+                evidence["location"] = (entry.get("currentLocation") or "").strip()
+                evidence["company"] = entry.get("company") or ""
+                evidence["avatar"] = avatar_url
+                evidence["joined"] = (entry.get("published") or "").strip()
                 evidence["accounts"] = [
                     {"url": a.get("url") or "", "domain": a.get("domain") or "", "username": a.get("username") or ""}
                     for a in (entry.get("accounts") or [])
@@ -122,6 +127,19 @@ def probe_github_email(email: str, timeout: int = _EMAIL_HUB_TIMEOUT) -> dict:
             items = response.json().get("items") or []
             login = ((items[0].get("author") or {}) if items else {}).get("login") or ""
             evidence = {"via": "github", "login": login, "count": total}
+            if login:
+                self = requests.get(f"https://api.github.com/users/{login}", headers=UA, timeout=timeout)
+                if self.status_code == 200:
+                    user = self.json()
+                    evidence["profile"] = {
+                        "name": user.get("name") or "",
+                        "bio": (user.get("bio") or "").strip(),
+                        "location": (user.get("location") or "").strip(),
+                        "company": user.get("company") or "",
+                        "followers": user.get("followers"),
+                        "joined": (user.get("created_at") or "")[:10],
+                        "avatar": user.get("avatar_url") or "",
+                    }
             return _entry(
                 "GitHub Commits",
                 "found",
