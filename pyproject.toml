@@ -53,12 +53,15 @@ stem = "^1.8.0"
 pandas = "^2.2.1"
 openpyxl = "^3.0.10"
 tomli = "^2.2.1"
+fastapi = ">=0.110.0"
+uvicorn = ">=0.29.0"
 
 [tool.poetry.group.dev.dependencies]
 jsonschema = "^4.0.0"
 rstr = "^3.2.2"
 pytest = "^8.4.2"
 pytest-xdist = "^3.8.0"
+httpx = "^0.27.0"
 
 
 [tool.poetry.group.ci.dependencies]

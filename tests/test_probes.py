@@ -1,7 +1,10 @@
 import pytest
+import datetime
 import random
 import string
 import re
+import requests
+from types import SimpleNamespace
 from sherlock_project.sherlock import sherlock
 from sherlock_project.notify import QueryNotify
 from sherlock_project.result import QueryStatus
@@ -102,4 +105,83 @@ def test_username_illegal_regex(sites_info):
     # Ensure that the username actually fails regex before testing sherlock
     assert pattern.match(invalid_handle) is None
     assert simple_query(sites_info=sites_info, site=site, username=invalid_handle) is QueryStatus.ILLEGAL
+
+
+class _FakeResponse:
+    """Offline stand-in for requests.Response"""
+
+    def __init__(self, status_code, text, method='GET'):
+        self.status_code = status_code
+        self.text = text
+        self.encoding = None
+        self.elapsed = datetime.timedelta(seconds=0.2)
+        self.request = SimpleNamespace(method=method)
+
+
+def _query_with_response(monkeypatch, site_info: dict, response: _FakeResponse):
+    monkeypatch.setattr(
+        requests.sessions.Session, 'request', lambda self, *a, **k: response
+    )
+    query_notify = QueryNotify()
+    return sherlock(
+        username='n0t4re4luser9137',
+        site_data={'FakeSite': site_info},
+        query_notify=query_notify,
+    )['FakeSite']['status']
+
+
+_STATUS_CODE_SITE = {
+    'url': 'https://fake.invalid/@{}',
+    'urlMain': 'https://fake.invalid/',
+    'errorType': 'status_code',
+    'errorCode': 404,
+    'username_claimed': 'someone',
+}
+
+
+def test_head_202_accepted_never_claims(monkeypatch):
+    """Bot walls answer every username with 202 Accepted + no content
+    (7Cups probes via HEAD); that status alone is no evidence of a hit."""
+    result = _query_with_response(
+        monkeypatch, _STATUS_CODE_SITE, _FakeResponse(202, '', method='HEAD')
+    )
+    assert result.status is QueryStatus.UNKNOWN
+    assert result.context == 'Empty Response'
+
+
+def test_get_empty_body_200_never_claims(monkeypatch):
+    """A GET probe with a zero-byte body carries no evidence either."""
+    result = _query_with_response(
+        monkeypatch, _STATUS_CODE_SITE, _FakeResponse(200, '')
+    )
+    assert result.status is QueryStatus.UNKNOWN
+    assert result.context == 'Empty Response'
+
+
+def test_head_200_still_claims(monkeypatch):
+    """HEAD probes have no body by design — a 200 stays a claimed hit
+    (regression guard: GitHub and friends probe via HEAD)."""
+    result = _query_with_response(
+        monkeypatch, _STATUS_CODE_SITE, _FakeResponse(200, '', method='HEAD')
+    )
+    assert result.status is QueryStatus.CLAIMED
+
+
+def test_get_nonempty_body_200_still_claims(monkeypatch):
+    """A normal 2xx page body is unchanged evidence for a claimed hit."""
+    result = _query_with_response(
+        monkeypatch, _STATUS_CODE_SITE, _FakeResponse(200, '<html>profile page</html>')
+    )
+    assert result.status is QueryStatus.CLAIMED
+
+
+def test_unverifiable_site_never_claims(monkeypatch):
+    """Sites flagged unverifiable in data.json answer every username with the
+    same page — their CLAIMED verdict is downgraded to UNKNOWN."""
+    site_info = {**_STATUS_CODE_SITE, "unverifiable": True}
+    result = _query_with_response(
+        monkeypatch, site_info, _FakeResponse(200, '<html>same page</html>', method='HEAD')
+    )
+    assert result.status is QueryStatus.UNKNOWN
+    assert result.context == 'Unverifiable Site'
 

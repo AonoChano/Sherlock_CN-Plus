@@ -471,6 +471,25 @@ def sherlock(
                     else:
                         query_status = QueryStatus.AVAILABLE
 
+        # A claimed hit needs evidence. Bot walls answer every username with
+        # 202 Accepted and no content (7Cups, GaiaOnline, Wowhead), and GET
+        # probes that come back empty are equally unusable. HEAD probes have
+        # no body by design, so only their 202/204 status counts against them.
+        if (
+            query_status is QueryStatus.CLAIMED
+            and r is not None
+            and (r.status_code in (202, 204) or (r.request.method != "HEAD" and not r.text))
+        ):
+            query_status = QueryStatus.UNKNOWN
+            error_context = "Empty Response"
+
+        # Sites known to serve the same page for any username (no marker
+        # separates a hit from a miss) are flagged in data.json — a claimed
+        # hit from them carries no information.
+        if query_status is QueryStatus.CLAIMED and net_info.get("unverifiable"):
+            query_status = QueryStatus.UNKNOWN
+            error_context = "Unverifiable Site"
+
         if query_status is QueryStatus.CLAIMED and r is not None:
             url_rule = net_info.get("urlFromResponse")
             if url_rule:
@@ -675,7 +694,7 @@ def main():
     )
     parser.add_argument(
         "username",
-        nargs="+",
+        nargs="*",
         metavar="USERNAMES",
         action="store",
         help="One or more usernames to check with social networks. Check similar usernames using {?} (replace to '_', '-', '.').",
@@ -721,6 +740,14 @@ def main():
     )
 
     parser.add_argument(
+        "--ui",
+        action="store_true",
+        dest="ui",
+        default=False,
+        help="Start the local web UI in the browser instead of the command line.",
+    )
+
+    parser.add_argument(
         "--txt",
         action="store_true",
         dest="output_txt",
@@ -737,6 +764,16 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # The web UI runs its own loop and needs no usernames or signal handling.
+    if args.ui:
+        from sherlock_project.webui import launch
+
+        launch()
+        return
+
+    if not args.username:
+        parser.error("the following arguments are required: USERNAMES (or use --ui)")
 
     # If the user presses CTRL-C, exit gracefully without throwing errors
     signal.signal(signal.SIGINT, handler)

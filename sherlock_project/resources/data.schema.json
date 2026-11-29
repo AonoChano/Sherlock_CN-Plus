@@ -63,6 +63,10 @@
         },
         "errorUrl": { "type": "string" },
         "response_url": { "type": "string" },
+        "unverifiable": {
+          "type": "boolean",
+          "description": "Site serves the same page for any username, so a claimed hit carries no information; sherlock downgrades it to UNKNOWN."
+        },
         "urlFromResponse": {
           "type": "object",
           "description": "Build the user-facing profile URL from the probe response, for targets whose public URL cannot be derived from the identifier alone.",
